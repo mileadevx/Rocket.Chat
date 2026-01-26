@@ -34,5 +34,8 @@
 		"searchbox",
 		"tmid",
 		"tshow"
-	]
+	],
+	"chat.tools.terminal.autoApprove": {
+		"./rocketchat.sh": true
+	}
 }

@@ -1,0 +1,370 @@
+##############################################################################
+# Rocket.Chat Docker Compose Configuration
+# Optimized for local development (macOS) and Raspberry Pi 5 deployment
+##############################################################################
+# Usage:
+#   Development: docker compose up -d
+#   Production:  docker compose --profile production up -d
+#   With monitoring: docker compose --profile monitoring up -d
+##############################################################################
+
+name: rocketchat
+
+services:
+  ##############################################################################
+  # CORE SERVICES
+  ##############################################################################
+  
+  rocketchat:
+    image: rocket.chat:${ROCKETCHAT_VERSION:-latest}
+    # Force AMD64 platform for Apple Silicon / ARM64 (uses Rosetta emulation)
+    # Comment out 'platform' and use 'rocketchat-arm64' service for native ARM64
+    platform: linux/amd64
+    container_name: rocketchat
+    restart: unless-stopped
+    environment:
+      # MongoDB Connection
+      - MONGO_URL=mongodb://mongo:27017/rocketchat?replicaSet=rs0&directConnection=true
+      - MONGO_OPLOG_URL=mongodb://mongo:27017/local?replicaSet=rs0&directConnection=true
+      
+      # Server Configuration
+      - ROOT_URL=${ROOT_URL:-http://localhost:3000}
+      - PORT=3000
+      - DEPLOY_METHOD=docker
+      
+      # Performance Tuning (adjust for Raspberry Pi)
+      - METEOR_DISABLE_OPTIMISTIC_CACHING=true
+      
+      # Optional Enterprise License
+      - ROCKETCHAT_LICENSE=${ENTERPRISE_LICENSE:-}
+      
+      # Storage
+      - Accounts_AvatarStorePath=/app/uploads
+      - FileUpload_Storage_Type=${FILE_UPLOAD_STORAGE:-FileSystem}
+      - FileUpload_FileSystemPath=/app/uploads
+      
+      # Mail Configuration (optional)
+      - MAIL_URL=${MAIL_URL:-}
+      
+      # Security
+      - OVERWRITE_SETTING_Show_Setup_Wizard=${SHOW_SETUP_WIZARD:-pending}
+      
+      # Logging
+      - OVERWRITE_SETTING_Log_Level=${LOG_LEVEL:-1}
+      
+      # Rate Limiting (relaxed for development)
+      - OVERWRITE_SETTING_API_Enable_Rate_Limiter=${API_RATE_LIMITER:-true}
+      
+      # Push Notifications Gateway (optional)
+      - OVERWRITE_SETTING_Push_gateway=${PUSH_GATEWAY:-https://gateway.rocket.chat}
+    volumes:
+      - rocketchat_uploads:/app/uploads
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - "${ROCKETCHAT_PORT:-3000}:3000"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.rocketchat.rule=Host(`${DOMAIN:-localhost}`)"
+      - "traefik.http.routers.rocketchat.entrypoints=web"
+      - "traefik.http.services.rocketchat.loadbalancer.server.port=3000"
+    healthcheck:
+      test: >
+        /usr/local/bin/node -e '
+        const http = require("http");
+        const options = {
+          host: "localhost",
+          port: 3000,
+          timeout: 2000,
+          path: "/api/info"
+        };
+        const req = http.request(options, (r) => {
+          process.exit(r.statusCode === 200 ? 0 : 1);
+        });
+        req.on("error", () => process.exit(1));
+        req.on("timeout", () => process.exit(1));
+        req.end();'
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          # Adjust based on platform:
+          # macOS: Can use more resources
+          # Raspberry Pi 5 (8GB): Limit to ~4GB
+          memory: ${ROCKETCHAT_MEMORY_LIMIT:-4G}
+        reservations:
+          memory: ${ROCKETCHAT_MEMORY_RESERVATION:-1G}
+
+  ##############################################################################
+  # NATIVE ARM64 BUILD (for Raspberry Pi 5)
+  # Use: docker compose --profile arm64 up -d
+  ##############################################################################
+  
+  rocketchat-arm64:
+    profiles:
+      - arm64
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.arm64
+      args:
+        - NODE_VERSION=${NODE_VERSION:-22.16.0}
+    image: rocketchat-local:arm64
+    container_name: rocketchat
+    restart: unless-stopped
+    environment:
+      # MongoDB Connection
+      - MONGO_URL=mongodb://mongo:27017/rocketchat?replicaSet=rs0&directConnection=true
+      - MONGO_OPLOG_URL=mongodb://mongo:27017/local?replicaSet=rs0&directConnection=true
+      
+      # Server Configuration
+      - ROOT_URL=${ROOT_URL:-http://localhost:3000}
+      - PORT=3000
+      - DEPLOY_METHOD=docker
+      
+      # Performance Tuning for ARM64
+      - METEOR_DISABLE_OPTIMISTIC_CACHING=true
+      - NODE_OPTIONS=--max-old-space-size=${NODE_MAX_OLD_SPACE:-2048}
+      
+      # Optional Enterprise License
+      - ROCKETCHAT_LICENSE=${ENTERPRISE_LICENSE:-}
+      
+      # Storage
+      - Accounts_AvatarStorePath=/app/uploads
+      - FileUpload_Storage_Type=${FILE_UPLOAD_STORAGE:-FileSystem}
+      - FileUpload_FileSystemPath=/app/uploads
+      
+      # Mail Configuration (optional)
+      - MAIL_URL=${MAIL_URL:-}
+      
+      # Security
+      - OVERWRITE_SETTING_Show_Setup_Wizard=${SHOW_SETUP_WIZARD:-pending}
+      
+      # Logging
+      - OVERWRITE_SETTING_Log_Level=${LOG_LEVEL:-1}
+    volumes:
+      - rocketchat_uploads:/app/uploads
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - "${ROCKETCHAT_PORT:-3000}:3000"
+    healthcheck:
+      test: >
+        /usr/local/bin/node -e '
+        const http = require("http");
+        const options = {
+          host: "localhost",
+          port: 3000,
+          timeout: 2000,
+          path: "/api/info"
+        };
+        const req = http.request(options, (r) => {
+          process.exit(r.statusCode === 200 ? 0 : 1);
+        });
+        req.on("error", () => process.exit(1));
+        req.on("timeout", () => process.exit(1));
+        req.end();'
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
+    deploy:
+      resources:
+        limits:
+          memory: ${ROCKETCHAT_MEMORY_LIMIT:-3G}
+        reservations:
+          memory: ${ROCKETCHAT_MEMORY_RESERVATION:-512M}
+
+  ##############################################################################
+  # DATABASE
+  ##############################################################################
+  
+  mongo:
+    # Use official MongoDB image - version 7.0 for better ARM64 support
+    image: mongo:${MONGODB_VERSION:-7.0}
+    container_name: rocketchat_mongo
+    restart: unless-stopped
+    command: mongod --replSet rs0 --oplogSize ${OPLOG_SIZE_MB:-128} --bind_ip_all
+    environment:
+      # Initial root credentials (change in production!)
+      - MONGO_INITDB_ROOT_USERNAME=${MONGO_ROOT_USER:-}
+      - MONGO_INITDB_ROOT_PASSWORD=${MONGO_ROOT_PASSWORD:-}
+    volumes:
+      - rocketchat_mongodb_data:/data/db
+      - rocketchat_mongodb_config:/data/configdb
+      - ./mongo-init-replica.sh:/docker-entrypoint-initdb.d/init-replica.sh:ro
+    ports:
+      - "${MONGODB_PORT:-27017}:27017"
+    healthcheck:
+      test: |
+        mongosh --quiet --eval "
+        try {
+          rs.status().ok
+        } catch(e) {
+          rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo:27017'}]}).ok
+        }"
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: ${MONGO_MEMORY_LIMIT:-2G}
+        reservations:
+          memory: ${MONGO_MEMORY_RESERVATION:-512M}
+
+  ##############################################################################
+  # REVERSE PROXY (Production Profile)
+  ##############################################################################
+  
+  traefik:
+    image: traefik:v3.1
+    container_name: rocketchat_traefik
+    profiles:
+      - production
+    restart: unless-stopped
+    command:
+      - --api.dashboard=${TRAEFIK_DASHBOARD:-false}
+      - --api.insecure=${TRAEFIK_INSECURE:-false}
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      # Enable Let's Encrypt for production
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-admin@example.com}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+    ports:
+      - "80:80"
+      - "443:443"
+      - "${TRAEFIK_DASHBOARD_PORT:-8080}:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik_letsencrypt:/letsencrypt
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  ##############################################################################
+  # MONITORING (Optional Profile)
+  ##############################################################################
+  
+  # MongoDB metrics exporter for Prometheus
+  mongo-exporter:
+    image: percona/mongodb_exporter:2.40
+    container_name: rocketchat_mongo_exporter
+    profiles:
+      - monitoring
+    restart: unless-stopped
+    command:
+      - --mongodb.uri=mongodb://mongo:27017
+      - --collect-all
+      - --compatible-mode
+    ports:
+      - "${MONGO_EXPORTER_PORT:-9216}:9216"
+    depends_on:
+      - mongo
+
+  # Prometheus for metrics collection
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: rocketchat_prometheus
+    profiles:
+      - monitoring
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+  # Grafana for visualization
+  grafana:
+    image: grafana/grafana:latest
+    container_name: rocketchat_grafana
+    profiles:
+      - monitoring
+    restart: unless-stopped
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_ROOT_URL=${GRAFANA_ROOT_URL:-http://localhost:4000}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "${GRAFANA_PORT:-4000}:3000"
+    depends_on:
+      - prometheus
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  ##############################################################################
+  # BACKUP SERVICE (Optional Profile)
+  ##############################################################################
+  
+  backup:
+    image: mongo:${MONGODB_VERSION:-7.0}
+    container_name: rocketchat_backup
+    profiles:
+      - backup
+    restart: "no"
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        echo "Starting backup at $$(date)"
+        mongodump --host mongo:27017 --db rocketchat --archive=/backup/rocketchat-$$(date +%Y%m%d-%H%M%S).archive --gzip
+        echo "Backup completed at $$(date)"
+        # Cleanup old backups (keep last 7 days)
+        find /backup -name "rocketchat-*.archive" -mtime +7 -delete
+        echo "Cleanup completed"
+    volumes:
+      - ${BACKUP_PATH:-./backups}:/backup
+    depends_on:
+      - mongo
+
+##############################################################################
+# VOLUMES
+##############################################################################
+
+volumes:
+  rocketchat_uploads:
+    driver: local
+  rocketchat_mongodb_data:
+    driver: local
+  rocketchat_mongodb_config:
+    driver: local
+  traefik_letsencrypt:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+
+##############################################################################
+# NETWORKS
+##############################################################################
+
+networks:
+  default:
+    name: rocketchat_network
+    driver: bridge

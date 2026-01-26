@@ -1,0 +1,103 @@
+##############################################################################
+# Rocket.Chat Native ARM64 Dockerfile
+# Optimized for Raspberry Pi 5 and other ARM64 devices
+##############################################################################
+# Build with: docker build -f Dockerfile.arm64 -t rocketchat-local:arm64 ..
+##############################################################################
+
+ARG NODE_VERSION=22.16.0
+
+##############################################################################
+# Stage 1: Build the Meteor bundle
+##############################################################################
+FROM node:${NODE_VERSION}-bookworm AS builder
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y \
+    python3 \
+    python3-pip \
+    build-essential \
+    git \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Meteor
+RUN curl https://install.meteor.com/ | sh
+
+# Set working directory
+WORKDIR /app
+
+# Copy package files first for better caching
+COPY package.json yarn.lock turbo.json ./
+COPY packages ./packages
+COPY apps/meteor/package.json ./apps/meteor/
+COPY ee ./ee
+
+# Install dependencies
+RUN yarn install --frozen-lockfile
+
+# Copy the rest of the application
+COPY . .
+
+# Build the application
+ENV METEOR_ALLOW_SUPERUSER=true
+ENV METEOR_DISABLE_OPTIMISTIC_CACHING=1
+ENV NODE_OPTIONS="--max-old-space-size=4096"
+
+WORKDIR /app/apps/meteor
+
+# Build Meteor bundle
+RUN meteor build --server-only --directory /tmp/build
+
+# Install production dependencies in the bundle
+WORKDIR /tmp/build/bundle/programs/server
+RUN npm install --production --unsafe-perm
+
+##############################################################################
+# Stage 2: Create minimal production image
+##############################################################################
+FROM node:${NODE_VERSION}-bookworm-slim
+
+LABEL maintainer="buildmaster@rocket.chat"
+LABEL org.opencontainers.image.title="Rocket.Chat ARM64"
+LABEL org.opencontainers.image.description="Rocket.Chat native ARM64 build for Raspberry Pi"
+LABEL org.opencontainers.image.source="https://github.com/RocketChat/Rocket.Chat"
+
+# Install runtime dependencies only
+RUN apt-get update && apt-get install -y \
+    ca-certificates \
+    fontconfig \
+    fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r rocketchat \
+    && useradd -r -g rocketchat rocketchat
+
+# Set environment variables
+ENV DEPLOY_METHOD=docker-arm64 \
+    NODE_ENV=production \
+    MONGO_URL=mongodb://mongo:27017/rocketchat \
+    HOME=/tmp \
+    PORT=3000 \
+    ROOT_URL=http://localhost:3000 \
+    Accounts_AvatarStorePath=/app/uploads
+
+# Copy the built application
+COPY --from=builder --chown=rocketchat:rocketchat /tmp/build/bundle /app/bundle
+
+# Create uploads directory
+RUN mkdir -p /app/uploads && chown rocketchat:rocketchat /app/uploads
+
+# Switch to non-root user
+USER rocketchat
+
+VOLUME /app/uploads
+
+WORKDIR /app/bundle
+
+EXPOSE 3000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=180s --retries=5 \
+    CMD node -e "const http = require('http'); const req = http.request({host: 'localhost', port: 3000, path: '/api/info', timeout: 2000}, (r) => process.exit(r.statusCode === 200 ? 0 : 1)); req.on('error', () => process.exit(1)); req.end();"
+
+CMD ["node", "main.js"]

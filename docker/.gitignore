@@ -1,0 +1,16 @@
+# Environment file with secrets
+.env
+
+# Backup files
+backups/*.archive
+backups/*.gz
+
+# Temporary files
+*.tmp
+*.log
+
+# Grafana data
+monitoring/grafana/data/
+
+# Prometheus data
+monitoring/prometheus/data/
