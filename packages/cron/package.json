@@ -18,7 +18,7 @@
 		"@rocket.chat/core-typings": "workspace:^",
 		"@rocket.chat/models": "workspace:^",
 		"@rocket.chat/random": "workspace:^",
-		"mongodb": "6.16.0"
+		"mongodb": "7.9.0"
 	},
 	"devDependencies": {
 		"@rocket.chat/tsconfig": "workspace:*",
