@@ -15,7 +15,7 @@ on:
 
 jobs:
   update-versions:
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64]
 
     steps:
       - uses: actions/checkout@v6

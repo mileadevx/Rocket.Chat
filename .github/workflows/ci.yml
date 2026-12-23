@@ -589,7 +589,7 @@ jobs:
   test-federation-matrix:
     name: 🔨 Test Federation Matrix
     needs: [checks, build-gh-docker-publish, packages-build, release-versions]
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64]
 
     steps:
       - uses: actions/checkout@v6
@@ -683,7 +683,7 @@ jobs:
 
   report-coverage:
     name: 📊 Report Coverage
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, linux, x64]
     needs: [release-versions, test-api-ee, test-ui-ee]
 
     steps:
