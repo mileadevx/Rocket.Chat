@@ -269,7 +269,7 @@ jobs:
   build-gh-docker:
     name: 🚢 Build Docker
     needs: [build, release-versions]
-    runs-on: ubuntu-24.04${{ matrix.arch == 'arm64' && '-arm' || '' }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'self-hosted' }}
 
     env:
       DOCKER_TAG: ${{ needs.release-versions.outputs.gh-docker-tag }}-${{ matrix.arch }}
