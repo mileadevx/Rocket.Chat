@@ -15,7 +15,7 @@ env:
 
 jobs:
   code-check:
-    runs-on: ${{ vars.CI_LINUX_RUNNER && 'blacksmith-4vcpu-ubuntu-2404-arm' || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ vars.CI_LINUX_RUNNER_ARM || 'ubuntu-24.04-arm' }}
 
     name: ${{ matrix.check == 'ts' && 'TypeScript' || 'Code Lint' }}
 
