@@ -4,7 +4,7 @@ on:
     - cron: '28 17 21 * *' # run at minute 28 to avoid the chance of delay due to high load on GH
 jobs:
   new-release:
-    runs-on: [self-hosted, linux, x64]
+    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v6
         with:

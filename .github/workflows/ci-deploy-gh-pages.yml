@@ -9,7 +9,7 @@ on:
       - develop
 jobs:
   deploy-preview:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ${{ vars.CI_LINUX_RUNNER && 'blacksmith-4vcpu-ubuntu-2404-arm' || 'ubuntu-24.04-arm' }}
     steps:
       - uses: actions/checkout@v6
       - uses: rharkor/caching-for-turbo@v1.8
